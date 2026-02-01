@@ -5,6 +5,7 @@ interface Settings {
   preferredEditor: EditorType;
   maxFilesDisplayed: number;
   projectPath: string;
+  use_react_ui?: boolean;
 }
 
 type EditorType = 'vscode' | 'cursor' | 'webstorm' | 'sublime' | 'vim';
@@ -13,6 +14,7 @@ interface Elements {
   editorSelect: HTMLSelectElement;
   projectPath: HTMLInputElement;
   maxFiles: HTMLInputElement;
+  useReactUI: HTMLInputElement;
   saveBtn: HTMLButtonElement;
   resetBtn: HTMLButtonElement;
   successMessage: HTMLElement;
@@ -33,6 +35,7 @@ const elements: Elements = {
   editorSelect: getElement<HTMLSelectElement>('editorSelect'),
   projectPath: getElement<HTMLInputElement>('projectPath'),
   maxFiles: getElement<HTMLInputElement>('maxFiles'),
+  useReactUI: getElement<HTMLInputElement>('useReactUI'),
   saveBtn: getElement<HTMLButtonElement>('saveBtn'),
   resetBtn: getElement<HTMLButtonElement>('resetBtn'),
   successMessage: getElement<HTMLElement>('successMessage'),
@@ -44,6 +47,7 @@ const DEFAULT_SETTINGS: Settings = {
   preferredEditor: 'vscode',
   maxFilesDisplayed: 5,
   projectPath: '',
+  use_react_ui: false,
 };
 
 // Editor protocol examples
@@ -58,11 +62,12 @@ const EDITOR_PROTOCOLS: Record<EditorType, string> = {
 // Load settings on page load
 function loadSettings(): void {
   chrome.storage.local.get(
-    ['preferredEditor', 'maxFilesDisplayed', 'projectPath'],
+    ['preferredEditor', 'maxFilesDisplayed', 'projectPath', 'use_react_ui'],
     (result: Partial<Settings>) => {
       elements.editorSelect.value = result.preferredEditor || DEFAULT_SETTINGS.preferredEditor;
       elements.maxFiles.value = String(result.maxFilesDisplayed || DEFAULT_SETTINGS.maxFilesDisplayed);
       elements.projectPath.value = result.projectPath || DEFAULT_SETTINGS.projectPath;
+      elements.useReactUI.checked = result.use_react_ui || false;
 
       updateEditorInfo();
     }
@@ -81,6 +86,7 @@ function saveSettings(): void {
     preferredEditor: elements.editorSelect.value as EditorType,
     maxFilesDisplayed: parseInt(elements.maxFiles.value, 10),
     projectPath: elements.projectPath.value.trim(),
+    use_react_ui: elements.useReactUI.checked,
   };
 
   // Validate max files
@@ -92,6 +98,11 @@ function saveSettings(): void {
   chrome.storage.local.set(settings, () => {
     showSuccessMessage();
     console.log('Settings saved:', settings);
+
+    // Show additional message if React UI was toggled
+    if (settings.use_react_ui !== undefined) {
+      console.log('React UI setting changed. You may need to close and reopen the sidepanel.');
+    }
   });
 }
 

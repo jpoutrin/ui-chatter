@@ -613,19 +613,59 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender: chrome.r
 
 // Remove duplicate openFile handler below (already handled at top of function)
 
+// Feature flag: Check for React UI preference and set sidepanel path
+async function setupSidepanelPath(): Promise<void> {
+  const result = await chrome.storage.local.get(['use_react_ui']);
+  const useReactUI = result.use_react_ui === true;
+
+  const path = useReactUI
+    ? 'dist/src/pages/sidepanel-v2/index.html'
+    : 'sidepanel.html';
+
+  console.log('[SIDEPANEL] Using:', useReactUI ? 'React version' : 'Vanilla version', '(path:', path, ')');
+
+  await chrome.sidePanel.setOptions({
+    path: path,
+    enabled: true
+  });
+}
+
+// Initialize sidepanel path on startup
+(async () => {
+  try {
+    await setupSidepanelPath();
+    console.log('[SIDEPANEL] Initialization complete');
+  } catch (error) {
+    console.error('[SIDEPANEL] Failed to initialize:', error);
+  }
+})();
+
+// Listen for feature flag changes
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes.use_react_ui) {
+    console.log('[SIDEPANEL] Feature flag changed, updating path...');
+    setupSidepanelPath().catch(error => {
+      console.error('[SIDEPANEL] Failed to update path:', error);
+    });
+  }
+});
+
 // Extension icon click - open side panel
 // Note: Chrome sidePanel API doesn't support programmatic closing.
 // Users must close the panel using the X button.
-chrome.action.onClicked.addListener(async (tab: chrome.tabs.Tab) => {
+// IMPORTANT: Do NOT await anything before sidePanel.open() or it will break the user gesture context!
+chrome.action.onClicked.addListener((tab: chrome.tabs.Tab) => {
   const windowId = tab.windowId;
 
   if (windowId !== undefined) {
-    try {
-      await chrome.sidePanel.open({ windowId });
-      console.log('[SIDEPANEL] Opened for window:', windowId);
-    } catch (error) {
-      console.error('[SIDEPANEL] Failed to open:', error);
-    }
+    // Path is already set by setupSidepanelPath() at startup and on storage changes
+    chrome.sidePanel.open({ windowId })
+      .then(() => {
+        console.log('[SIDEPANEL] Opened for window:', windowId);
+      })
+      .catch((error) => {
+        console.error('[SIDEPANEL] Failed to open:', error);
+      });
   }
 });
 

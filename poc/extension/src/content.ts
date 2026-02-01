@@ -1,14 +1,13 @@
 // Content script for UI element capture
-
-import type {
-  AncestorInfo,
-  BoundingBox,
-  ElementInfo,
-  PageInfo,
-  CapturedElement
-} from './types.js';
+/// <reference types="chrome"/>
 
 // Type definitions
+declare type AncestorInfo = any;
+declare type BoundingBox = any;
+declare type ElementInfo = any;
+declare type PageInfo = any;
+declare type CapturedElement = any;
+
 interface ChromeMessage {
   type: string;
   context?: CapturedElement;
@@ -188,5 +187,3 @@ document.addEventListener('click', (e: MouseEvent) => {
 }, true);
 
 console.log('UI Chatter content script loaded');
-
-export {};
