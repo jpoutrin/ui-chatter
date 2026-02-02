@@ -121,8 +121,8 @@ export function ChatInterface() {
         return;
       }
 
-      // Ctrl+R: open input history fuzzy search
-      if (event.ctrlKey && event.key === 'r') {
+      // Ctrl+R or Command+R (Mac): open input history fuzzy search
+      if ((event.ctrlKey || event.metaKey) && event.key === 'r') {
         event.preventDefault();
         event.stopPropagation();
         setHistoryModalOpen(true);

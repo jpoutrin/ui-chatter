@@ -38,51 +38,35 @@ export function CustomComposer({
   // Handle arrow key navigation
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      // Arrow Up - navigate to older messages
+      // Arrow Up - navigate to older messages (always, ignore cursor position)
       if (e.key === 'ArrowUp' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        const currentState = composerRuntime.getState();
-        const cursorAtStart = e.currentTarget.selectionStart === 0;
+        e.preventDefault();
+        onNavigateHistory('up');
 
-        // Only intercept if cursor is at the start of the input
-        if (cursorAtStart) {
-          e.preventDefault();
-          onNavigateHistory('up');
-
-          // Get the updated text from history hook and set it
-          // Note: This will be called via the parent component's handler
-          setTimeout(() => {
-            if (inputRef.current) {
-              // Move cursor to end
-              const length = inputRef.current.value.length;
-              inputRef.current.setSelectionRange(length, length);
-            }
-          }, 0);
-        }
+        // Move cursor to end after history navigation
+        setTimeout(() => {
+          if (inputRef.current) {
+            const length = inputRef.current.value.length;
+            inputRef.current.setSelectionRange(length, length);
+          }
+        }, 0);
       }
 
-      // Arrow Down - navigate to newer messages
+      // Arrow Down - navigate to newer messages (always, ignore cursor position)
       if (e.key === 'ArrowDown' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        const currentState = composerRuntime.getState();
-        const atEnd =
-          e.currentTarget.selectionStart === e.currentTarget.value.length &&
-          e.currentTarget.selectionEnd === e.currentTarget.value.length;
+        e.preventDefault();
+        onNavigateHistory('down');
 
-        // Only intercept if cursor is at the end of the input
-        if (atEnd) {
-          e.preventDefault();
-          onNavigateHistory('down');
-
-          setTimeout(() => {
-            if (inputRef.current) {
-              // Move cursor to end
-              const length = inputRef.current.value.length;
-              inputRef.current.setSelectionRange(length, length);
-            }
-          }, 0);
-        }
+        // Move cursor to end after history navigation
+        setTimeout(() => {
+          if (inputRef.current) {
+            const length = inputRef.current.value.length;
+            inputRef.current.setSelectionRange(length, length);
+          }
+        }, 0);
       }
     },
-    [composerRuntime, onNavigateHistory]
+    [onNavigateHistory]
   );
 
   return (
