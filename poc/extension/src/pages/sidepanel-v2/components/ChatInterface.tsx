@@ -4,7 +4,7 @@
  * Main chat UI using assistant-ui's Thread and Composer components
  */
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   AssistantRuntimeProvider,
   ThreadPrimitive,
@@ -35,7 +35,7 @@ export function ChatInterface() {
   const { elementContext, isClickModeActive, toggleClickMode, clearElement } =
     useElementSelection();
 
-  const { mode, setMode, handlePlanApproval } = usePermissionMode();
+  const { mode, setMode, handlePlanApproval, cycleMode } = usePermissionMode();
   const { currentRequest, countdown, approve, deny } = usePermissionRequest();
   const { tools, clearCompleted, clearFailed, dismissTool } = useToolActivity();
 
@@ -78,6 +78,21 @@ export function ChatInterface() {
       handlePlanApproval();
     }
   };
+
+  // Keyboard shortcut for cycling permission modes (Shift+Tab)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.shiftKey && event.key === 'Tab') {
+        event.preventDefault();
+        event.stopPropagation();
+        cycleMode();
+      }
+    };
+
+    // Use capture phase to intercept before browser's default handling
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [cycleMode]);
 
   const handleSessionSelect = async (sessionId: string) => {
     console.log('[SessionManagement] Switching to session:', sessionId);
@@ -149,11 +164,6 @@ export function ChatInterface() {
           </div>
 
           <div className="flex items-center gap-2">
-            <PermissionModeSelector
-              currentMode={mode}
-              onModeChange={(newMode) => setMode(newMode, true)}
-            />
-
             <SessionDropdown
               currentSessionId={currentSessionId}
               onSessionSelect={handleSessionSelect}
@@ -184,7 +194,7 @@ export function ChatInterface() {
         {/* Chat Thread */}
         <div className="flex-1 overflow-hidden">
           <ThreadPrimitive.Root className="h-full flex flex-col">
-            <ThreadPrimitive.Viewport className="flex-1 overflow-y-auto px-4 py-4">
+            <ThreadPrimitive.Viewport className="flex-1 overflow-y-auto px-4 py-2">
               <ThreadPrimitive.Messages
                 components={{
                   UserMessage: UserMessageComponent,
@@ -194,7 +204,7 @@ export function ChatInterface() {
             </ThreadPrimitive.Viewport>
 
             {/* Composer (Input) */}
-            <div className="border-t border-border bg-card p-4">
+            <div className="border-t border-border bg-card py-2 px-4">
               <ComposerPrimitive.Root className="flex items-end gap-2">
                 <button
                   onClick={toggleClickMode}
@@ -215,6 +225,16 @@ export function ChatInterface() {
                   Send
                 </ComposerPrimitive.Send>
               </ComposerPrimitive.Root>
+            </div>
+
+            {/* Permission Mode Selector */}
+            <div className="border-t border-border bg-secondary/50 px-4 py-2 flex items-center gap-2">
+              <span className="text-xs text-muted-foreground font-medium">Mode:</span>
+              <PermissionModeSelector
+                currentMode={mode}
+                onModeChange={(newMode) => setMode(newMode, true)}
+              />
+              <span className="text-xs text-muted-foreground ml-auto">Press Shift+Tab to cycle</span>
             </div>
           </ThreadPrimitive.Root>
         </div>
