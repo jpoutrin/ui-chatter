@@ -225,6 +225,10 @@ class ClaudeAgentSDKBackend(AgentBackend):
         self.permission_manager: PermissionRequestManager = PermissionRequestManager()
         self.message_stats: dict[str, int] = {}  # Track message type statistics
 
+        # Stream state tracking for permission lifecycle monitoring
+        self.stream_active: bool = False
+        self.stream_closed_event: asyncio.Event = asyncio.Event()
+
         # If resuming an existing session, set it
         if resume_session_id:
             self.set_sdk_session_id(resume_session_id)
@@ -439,265 +443,276 @@ class ClaudeAgentSDKBackend(AgentBackend):
             # Convert to streaming mode (required when using can_use_tool callback)
             prompt_stream = self._create_prompt_stream(prompt_text)
 
+            # Mark stream as active (for permission lifecycle monitoring)
+            self.stream_active = True
+            self.stream_closed_event.clear()
+
             # Stream from SDK (NO api_key needed - auto-detects from ~/.claude/config)
             # TODO: Add timeout protection - requires async context manager or timeout task
-            async for msg in query(prompt=prompt_stream, options=options):
-                # Check for cancellation
-                if cancel_event and cancel_event.is_set():
-                    logger.info(f"[AGENT SDK] Stream {stream_id} cancelled by user")
-                    yield StreamControl(
-                        action=StreamControlAction.CANCELLED,
-                        stream_id=stream_id,
-                        reason="user_request"
-                    ).model_dump()
-                    return
+            try:
+                async for msg in query(prompt=prompt_stream, options=options):
+                    # Check for cancellation
+                    if cancel_event and cancel_event.is_set():
+                        logger.info(f"[AGENT SDK] Stream {stream_id} cancelled by user")
+                        yield StreamControl(
+                            action=StreamControlAction.CANCELLED,
+                            stream_id=stream_id,
+                            reason="user_request"
+                        ).model_dump()
+                        return
 
-                # Debug: Log received message (use DEBUG not INFO to reduce log volume)
-                logger.debug(f"[AGENT SDK] Received message from SDK: {type(msg).__name__}")
+                    # Debug: Log received message (use DEBUG not INFO to reduce log volume)
+                    logger.debug(f"[AGENT SDK] Received message from SDK: {type(msg).__name__}")
 
-                # Debug: inspect message details
-                if is_debug():
-                    logger.debug(f"[AGENT SDK] Message attributes: {dir(msg)}")
-                    content = getattr(msg, "content", None)
-                    if content:
-                        logger.debug(f"[AGENT SDK] Message content: {content}")
-
-                # Handle different message types by class name (using constants)
-                msg_type = type(msg).__name__
-
-                if msg_type == SDK_MSG_RESULT:
-                    # Final message with result
-                    duration_ms = int((time.time() - start_time) * 1000)
-
+                    # Debug: inspect message details
                     if is_debug():
-                        logger.debug(f"CLAUDE AGENT SDK: Received final message (done=True), duration: {duration_ms}ms")
-                        logger.debug(f"CLAUDE AGENT SDK: ResultMessage.result = {getattr(msg, 'result', 'N/A')}")
-                        logger.debug(f"CLAUDE AGENT SDK: ResultMessage.is_error = {getattr(msg, 'is_error', False)}")
-                        logger.debug(f"CLAUDE AGENT SDK: ResultMessage.subtype = {getattr(msg, 'subtype', 'N/A')}")
+                        logger.debug(f"[AGENT SDK] Message attributes: {dir(msg)}")
+                        content = getattr(msg, "content", None)
+                        if content:
+                            logger.debug(f"[AGENT SDK] Message content: {content}")
 
-                    # Check if execution failed
-                    if getattr(msg, 'is_error', False):
-                        error_subtype = getattr(msg, 'subtype', 'unknown_error')
-                        logger.error(f"[AGENT SDK] Execution failed with subtype: {error_subtype}")
+                    # Handle different message types by class name (using constants)
+                    msg_type = type(msg).__name__
 
-                        # Send error to client
-                        yield {
-                            "type": "error",
-                            "code": "execution_failed",
-                            "message": f"Claude encountered an error while processing your request. This may be due to working directory permissions or tool execution issues."
-                        }
-                        return  # Don't mark as successfully completed
+                    if msg_type == SDK_MSG_RESULT:
+                        # Final message with result
+                        duration_ms = int((time.time() - start_time) * 1000)
 
-                    response_completed = True  # Mark response as successfully completed
+                        if is_debug():
+                            logger.debug(f"CLAUDE AGENT SDK: Received final message (done=True), duration: {duration_ms}ms")
+                            logger.debug(f"CLAUDE AGENT SDK: ResultMessage.result = {getattr(msg, 'result', 'N/A')}")
+                            logger.debug(f"CLAUDE AGENT SDK: ResultMessage.is_error = {getattr(msg, 'is_error', False)}")
+                            logger.debug(f"CLAUDE AGENT SDK: ResultMessage.subtype = {getattr(msg, 'subtype', 'N/A')}")
 
-                    # NOTE: Don't send result_text here - it was already sent via AssistantMessage chunks
-                    # Sending it again would cause message duplication in the UI
+                        # Check if execution failed
+                        if getattr(msg, 'is_error', False):
+                            error_subtype = getattr(msg, 'subtype', 'unknown_error')
+                            logger.error(f"[AGENT SDK] Execution failed with subtype: {error_subtype}")
 
-                    yield {"type": "response_chunk", "content": "", "done": True}
-
-                    # Emit completion control message
-                    yield StreamControl(
-                        action=StreamControlAction.COMPLETED,
-                        stream_id=stream_id,
-                        metadata={
-                            "duration_ms": duration_ms,
-                            "tools_used": tool_count
-                        }
-                    ).model_dump()
-
-                elif msg_type == SDK_MSG_ASSISTANT:
-                    # Check for message-level errors first (authentication, rate limits, etc.)
-                    if is_assistant_message(msg) and msg.error:
-                        error_type = msg.error
-                        logger.error(f"[AGENT SDK] Assistant message error: {error_type}")
-
-                        # Map SDK error types to our error codes
-                        error_code_map: dict[str, ErrorCode] = {
-                            "authentication_failed": "auth_failed",
-                            "billing_error": "auth_failed",
-                            "rate_limit": "rate_limit",
-                            "invalid_request": "internal",
-                            "server_error": "internal",
-                            "unknown": "internal",
-                        }
-
-                        error_code = error_code_map.get(error_type, "internal")
-                        error_message = self._get_error_message_for_assistant_error(error_type)
-
-                        yield {
-                            "type": "error",
-                            "code": error_code,
-                            "message": error_message
-                        }
-                        return  # Stop processing this message
-
-                    # Process content blocks (text, tool use, and thinking)
-                    content = getattr(msg, 'content', None)
-                    if not content:
-                        continue
-                    for block in content:
-                        block_type = block.__class__.__name__
-
-                        if block_type == SDK_BLOCK_TEXT:
-                            # Yield text content
-                            text = getattr(block, 'text', None)
-                            if not text:
-                                continue
-                            logger.debug(f"[AGENT SDK] Yielding text chunk: {len(text)} chars")
-
-                            if is_debug():
-                                truncated = text[:LOG_TRUNCATE_LENGTH]
-                                if len(text) > LOG_TRUNCATE_LENGTH:
-                                    truncated += "..."
-                                logger.debug(f"CLAUDE AGENT SDK OUTPUT CHUNK: {truncated}")
-
+                            # Send error to client
                             yield {
-                                "type": "response_chunk",
-                                "content": text,
-                                "done": False
+                                "type": "error",
+                                "code": "execution_failed",
+                                "message": f"Claude encountered an error while processing your request. This may be due to working directory permissions or tool execution issues."
+                            }
+                            return  # Don't mark as successfully completed
+
+                        response_completed = True  # Mark response as successfully completed
+
+                        # NOTE: Don't send result_text here - it was already sent via AssistantMessage chunks
+                        # Sending it again would cause message duplication in the UI
+
+                        yield {"type": "response_chunk", "content": "", "done": True}
+
+                        # Emit completion control message
+                        yield StreamControl(
+                            action=StreamControlAction.COMPLETED,
+                            stream_id=stream_id,
+                            metadata={
+                                "duration_ms": duration_ms,
+                                "tools_used": tool_count
+                            }
+                        ).model_dump()
+
+                    elif msg_type == SDK_MSG_ASSISTANT:
+                        # Check for message-level errors first (authentication, rate limits, etc.)
+                        if is_assistant_message(msg) and msg.error:
+                            error_type = msg.error
+                            logger.error(f"[AGENT SDK] Assistant message error: {error_type}")
+
+                            # Map SDK error types to our error codes
+                            error_code_map: dict[str, ErrorCode] = {
+                                "authentication_failed": "auth_failed",
+                                "billing_error": "auth_failed",
+                                "rate_limit": "rate_limit",
+                                "invalid_request": "internal",
+                                "server_error": "internal",
+                                "unknown": "internal",
                             }
 
-                        elif block_type == SDK_BLOCK_THINKING:
-                            # Extract thinking content
-                            if is_thinking_block(block):
-                                thinking_text = block.thinking
-                                signature = block.signature if hasattr(block, 'signature') else None
+                            error_code = error_code_map.get(error_type, "internal")
+                            error_message = self._get_error_message_for_assistant_error(error_type)
 
-                                logger.debug(f"[AGENT SDK] Claude is thinking ({len(thinking_text)} chars)")
+                            yield {
+                                "type": "error",
+                                "code": error_code,
+                                "message": error_message
+                            }
+                            return  # Stop processing this message
 
-                                # Send thinking indicator to UI
+                        # Process content blocks (text, tool use, and thinking)
+                        content = getattr(msg, 'content', None)
+                        if not content:
+                            continue
+                        for block in content:
+                            block_type = block.__class__.__name__
+
+                            if block_type == SDK_BLOCK_TEXT:
+                                # Yield text content
+                                text = getattr(block, 'text', None)
+                                if not text:
+                                    continue
+                                logger.debug(f"[AGENT SDK] Yielding text chunk: {len(text)} chars")
+
+                                if is_debug():
+                                    truncated = text[:LOG_TRUNCATE_LENGTH]
+                                    if len(text) > LOG_TRUNCATE_LENGTH:
+                                        truncated += "..."
+                                    logger.debug(f"CLAUDE AGENT SDK OUTPUT CHUNK: {truncated}")
+
                                 yield {
-                                    "type": "thinking",
-                                    "content": thinking_text,
-                                    "signature": signature,
+                                    "type": "response_chunk",
+                                    "content": text,
                                     "done": False
                                 }
 
-                        elif block_type == SDK_BLOCK_TOOL_USE:
-                            # Track tool execution
-                            tool_id = getattr(block, 'id', None)
-                            tool_name = getattr(block, 'name', None)
-                            tool_input = getattr(block, 'input', None)
+                            elif block_type == SDK_BLOCK_THINKING:
+                                # Extract thinking content
+                                if is_thinking_block(block):
+                                    thinking_text = block.thinking
+                                    signature = block.signature if hasattr(block, 'signature') else None
 
-                            if not all([tool_id, tool_name, tool_input]):
-                                logger.warning(f"[AGENT SDK] ToolUseBlock missing required attributes")
-                                continue
+                                    logger.debug(f"[AGENT SDK] Claude is thinking ({len(thinking_text)} chars)")
 
-                            # Type assertions after validation
-                            assert isinstance(tool_id, str) and isinstance(tool_name, str)
-                            assert isinstance(tool_input, dict)
-
-                            tool_count += 1
-                            logger.info(f"[AGENT SDK] Tool execution started: {tool_name} (id: {tool_id})")
-
-                            tool_activity_msg = ToolActivity(
-                                tool_id=tool_id,
-                                tool_name=tool_name,
-                                status=ToolActivityStatus.EXECUTING,
-                                input_summary=self._summarize_tool_input(tool_name, tool_input),
-                                input=tool_input,  # Full input for expansion in UI
-                            ).model_dump(mode='json')
-                            logger.debug(f"[AGENT SDK] Yielding tool_activity: {tool_activity_msg}")
-                            yield tool_activity_msg
-
-                elif msg_type == SDK_MSG_USER:
-                    # UserMessage may contain ToolResultBlock content blocks
-                    content = getattr(msg, 'content', None)
-                    if not content:
-                        continue
-
-                    for block in content:
-                        if is_tool_result_block(block):
-                            # Track tool completion
-                            tool_id = str(block.tool_use_id)
-                            is_error = bool(block.is_error)
-
-                            logger.info(f"[AGENT SDK] Tool execution completed: {tool_id} (error: {is_error})")
-
-                            # Create simple summary for tool results
-                            # ToolResultBlock.content can be str or complex data structure
-                            output_summary: str | None = None
-                            if block.content:
-                                if isinstance(block.content, str):
-                                    # Truncate long strings
-                                    if len(block.content) > 100:
-                                        output_summary = block.content[:100] + "..."
-                                    else:
-                                        output_summary = block.content
-                                else:
-                                    # For non-string content, just indicate presence
-                                    output_summary = f"Tool result (complex data)"
-
-                            tool_activity_msg = ToolActivity(
-                                tool_id=tool_id,
-                                tool_name="",  # SDK doesn't provide tool name in result
-                                status=ToolActivityStatus.FAILED if is_error else ToolActivityStatus.COMPLETED,
-                                output_summary=output_summary,
-                                output=block.content,  # Full output for expansion in UI
-                            ).model_dump(mode='json')
-                            logger.debug(f"[AGENT SDK] Yielding tool_activity completion: {tool_id}")
-                            yield tool_activity_msg
-
-                elif msg_type == SDK_MSG_SYSTEM:
-                    # Capture session ID and slash_commands from init message (first message)
-                    subtype = getattr(msg, 'subtype', None)
-                    if subtype == 'init':
-                        # Capture session ID from message.data
-                        data = getattr(msg, 'data', None)
-                        if data and isinstance(data, dict):
-                            sdk_session_id = data.get('session_id')
-                            if sdk_session_id:
-                                # Only set if we don't already have a session
-                                if not self.has_established_session:
-                                    logger.info(f"[AGENT SDK] Session established: {sdk_session_id}")
-                                    self.set_sdk_session_id(sdk_session_id)
-
-                                    # Notify session manager to persist this ID
+                                    # Send thinking indicator to UI
                                     yield {
-                                        "type": "session_established",
-                                        "sdk_session_id": sdk_session_id
+                                        "type": "thinking",
+                                        "content": thinking_text,
+                                        "signature": signature,
+                                        "done": False
                                     }
-                                else:
-                                    # Verify it matches our existing session
-                                    if sdk_session_id != self.sdk_session_id:
-                                        logger.warning(
-                                            f"[AGENT SDK] SDK returned different session ID! "
-                                            f"Expected: {self.sdk_session_id}, Got: {sdk_session_id}"
-                                        )
 
-                        # Capture slash_commands directly from message attribute
-                        slash_commands = getattr(msg, 'slash_commands', None)
-                        if slash_commands and not self.slash_commands_initialized:
-                            logger.info(f"[AGENT SDK] Captured {len(slash_commands)} slash commands from SDK: {slash_commands[:5]}...")
-                            self.slash_commands = slash_commands
-                            self.slash_commands_initialized = True
-                        elif slash_commands is None:
-                            logger.warning("[AGENT SDK] Init message missing slash_commands attribute")
-                        else:
-                            logger.debug("[AGENT SDK] Init message has empty slash_commands list")
-                    # SystemMessage doesn't yield anything to the client (except session_established above)
+                            elif block_type == SDK_BLOCK_TOOL_USE:
+                                # Track tool execution
+                                tool_id = getattr(block, 'id', None)
+                                tool_name = getattr(block, 'name', None)
+                                tool_input = getattr(block, 'input', None)
 
-                else:
-                    # Unknown message type - log it
+                                if not all([tool_id, tool_name, tool_input]):
+                                    logger.warning(f"[AGENT SDK] ToolUseBlock missing required attributes")
+                                    continue
+
+                                # Type assertions after validation
+                                assert isinstance(tool_id, str) and isinstance(tool_name, str)
+                                assert isinstance(tool_input, dict)
+
+                                tool_count += 1
+                                logger.info(f"[AGENT SDK] Tool execution started: {tool_name} (id: {tool_id})")
+
+                                tool_activity_msg = ToolActivity(
+                                    tool_id=tool_id,
+                                    tool_name=tool_name,
+                                    status=ToolActivityStatus.EXECUTING,
+                                    input_summary=self._summarize_tool_input(tool_name, tool_input),
+                                    input=tool_input,  # Full input for expansion in UI
+                                ).model_dump(mode='json')
+                                logger.debug(f"[AGENT SDK] Yielding tool_activity: {tool_activity_msg}")
+                                yield tool_activity_msg
+
+                    elif msg_type == SDK_MSG_USER:
+                        # UserMessage may contain ToolResultBlock content blocks
+                        content = getattr(msg, 'content', None)
+                        if not content:
+                            continue
+
+                        for block in content:
+                            if is_tool_result_block(block):
+                                # Track tool completion
+                                tool_id = str(block.tool_use_id)
+                                is_error = bool(block.is_error)
+
+                                logger.info(f"[AGENT SDK] Tool execution completed: {tool_id} (error: {is_error})")
+
+                                # Create simple summary for tool results
+                                # ToolResultBlock.content can be str or complex data structure
+                                output_summary: str | None = None
+                                if block.content:
+                                    if isinstance(block.content, str):
+                                        # Truncate long strings
+                                        if len(block.content) > 100:
+                                            output_summary = block.content[:100] + "..."
+                                        else:
+                                            output_summary = block.content
+                                    else:
+                                        # For non-string content, just indicate presence
+                                        output_summary = f"Tool result (complex data)"
+
+                                tool_activity_msg = ToolActivity(
+                                    tool_id=tool_id,
+                                    tool_name="",  # SDK doesn't provide tool name in result
+                                    status=ToolActivityStatus.FAILED if is_error else ToolActivityStatus.COMPLETED,
+                                    output_summary=output_summary,
+                                    output=block.content,  # Full output for expansion in UI
+                                ).model_dump(mode='json')
+                                logger.debug(f"[AGENT SDK] Yielding tool_activity completion: {tool_id}")
+                                yield tool_activity_msg
+
+                    elif msg_type == SDK_MSG_SYSTEM:
+                        # Capture session ID and slash_commands from init message (first message)
+                        subtype = getattr(msg, 'subtype', None)
+                        if subtype == 'init':
+                            # Capture session ID from message.data
+                            data = getattr(msg, 'data', None)
+                            if data and isinstance(data, dict):
+                                sdk_session_id = data.get('session_id')
+                                if sdk_session_id:
+                                    # Only set if we don't already have a session
+                                    if not self.has_established_session:
+                                        logger.info(f"[AGENT SDK] Session established: {sdk_session_id}")
+                                        self.set_sdk_session_id(sdk_session_id)
+
+                                        # Notify session manager to persist this ID
+                                        yield {
+                                            "type": "session_established",
+                                            "sdk_session_id": sdk_session_id
+                                        }
+                                    else:
+                                        # Verify it matches our existing session
+                                        if sdk_session_id != self.sdk_session_id:
+                                            logger.warning(
+                                                f"[AGENT SDK] SDK returned different session ID! "
+                                                f"Expected: {self.sdk_session_id}, Got: {sdk_session_id}"
+                                            )
+
+                            # Capture slash_commands directly from message attribute
+                            slash_commands = getattr(msg, 'slash_commands', None)
+                            if slash_commands and not self.slash_commands_initialized:
+                                logger.info(f"[AGENT SDK] Captured {len(slash_commands)} slash commands from SDK: {slash_commands[:5]}...")
+                                self.slash_commands = slash_commands
+                                self.slash_commands_initialized = True
+                            elif slash_commands is None:
+                                logger.warning("[AGENT SDK] Init message missing slash_commands attribute")
+                            else:
+                                logger.debug("[AGENT SDK] Init message has empty slash_commands list")
+                        # SystemMessage doesn't yield anything to the client (except session_established above)
+
+                    else:
+                        # Unknown message type - log it
+                        msg_type_name = type(msg).__name__
+                        logger.warning(
+                            f"[AGENT SDK] Unhandled message type: {msg_type_name}"
+                        )
+
+                        if is_debug():
+                            logger.debug(f"[AGENT SDK] Message attributes: {dir(msg)}")
+                            if hasattr(msg, '__dict__'):
+                                logger.debug(f"[AGENT SDK] Message data: {vars(msg)}")
+                            else:
+                                logger.debug("[AGENT SDK] Message has no __dict__")
+
+                    # Track message type statistics
                     msg_type_name = type(msg).__name__
-                    logger.warning(
-                        f"[AGENT SDK] Unhandled message type: {msg_type_name}"
-                    )
+                    self.message_stats[msg_type_name] = self.message_stats.get(msg_type_name, 0) + 1
 
-                    if is_debug():
-                        logger.debug(f"[AGENT SDK] Message attributes: {dir(msg)}")
-                        if hasattr(msg, '__dict__'):
-                            logger.debug(f"[AGENT SDK] Message data: {vars(msg)}")
-                        else:
-                            logger.debug("[AGENT SDK] Message has no __dict__")
+            finally:
+                # Mark stream as closed and cancel pending permissions
+                self.stream_active = False
+                self.stream_closed_event.set()
+                self._cancel_pending_permissions("SDK stream closed")
 
-                # Track message type statistics
-                msg_type_name = type(msg).__name__
-                self.message_stats[msg_type_name] = self.message_stats.get(msg_type_name, 0) + 1
-
-            # Log message statistics at end of stream
-            if is_debug() and self.message_stats:
-                logger.debug(f"[AGENT SDK] Message type stats: {self.message_stats}")
+                # Log message statistics at end of stream
+                if is_debug() and self.message_stats:
+                    logger.debug(f"[AGENT SDK] Message type stats: {self.message_stats}")
 
         except asyncio.CancelledError:
             logger.info(f"[AGENT SDK] Stream {stream_id} cancelled via asyncio")
@@ -1020,7 +1035,7 @@ class ClaudeAgentSDKBackend(AgentBackend):
                 "request_type": "tool_approval",
                 "tool_name": tool_name,
                 "input_data": input_data,
-                "timeout_seconds": 60,
+                "timeout_seconds": 30,
                 "timestamp": datetime.utcnow().isoformat()
             }
             logger.info(f"[PERMISSION] Sending permission request to UI: {permission_msg}")
@@ -1032,11 +1047,34 @@ class ClaudeAgentSDKBackend(AgentBackend):
             logger.error(f"[PERMISSION] Failed to send permission request: {e}", exc_info=True)
             return PermissionResultDeny(message=f"Connection lost: {e}")
 
-        # Wait for user response with 60s timeout
+        # Wait for EITHER user response OR stream closure (whichever comes first)
         try:
-            await asyncio.wait_for(event.wait(), timeout=60.0)
+            wait_tasks = [
+                asyncio.create_task(asyncio.wait_for(event.wait(), timeout=30.0)),
+                asyncio.create_task(self.stream_closed_event.wait())
+            ]
 
-            # Get result
+            done, pending = await asyncio.wait(
+                wait_tasks,
+                return_when=asyncio.FIRST_COMPLETED
+            )
+
+            # Cancel pending tasks
+            for task in pending:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+            # Check which completed first
+            if self.stream_closed_event.is_set():
+                # Stream closed before user responded
+                self.permission_manager.cleanup_request(request_id)
+                logger.warning(f"SDK stream closed while waiting for permission {request_id}")
+                return PermissionResultDeny(message="Connection interrupted - stream closed")
+
+            # User responded (event was set)
             result = self.permission_manager._pending_requests[request_id]["result"]
             self.permission_manager.cleanup_request(request_id)
 
@@ -1056,7 +1094,7 @@ class ClaudeAgentSDKBackend(AgentBackend):
             self.permission_manager.cleanup_request(request_id)
             logger.warning(f"Permission request {request_id} timed out")
             return PermissionResultDeny(
-                message="Permission request timed out (60 seconds)"
+                message="Permission request timed out (30 seconds)"
             )
 
     async def _handle_ask_user_question(
@@ -1118,6 +1156,17 @@ class ClaudeAgentSDKBackend(AgentBackend):
             response: User's response containing approved, modified_input, answers, reason
         """
         self.permission_manager.resolve_request(request_id, response)
+
+    def _cancel_pending_permissions(self, reason: str) -> None:
+        """Cancel all pending permissions due to stream closure."""
+        logger.warning(f"Cancelling pending permissions: {reason}")
+
+        for request_id in list(self.permission_manager._pending_requests.keys()):
+            response: PermissionResponse = {
+                "approved": False,
+                "reason": f"Stream closed: {reason}"
+            }
+            self.permission_manager.resolve_request(request_id, response)
 
     async def shutdown(self) -> None:
         """
