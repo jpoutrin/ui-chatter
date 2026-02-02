@@ -409,6 +409,16 @@ export interface TabInputHistory {
   draftMessage: string;      // Preserve current input when navigating
 }
 
+// Command Completion types
+export interface CommandSuggestion {
+  command: string;
+  description?: string;
+}
+
+export interface CommandCompletionResponse {
+  commands: CommandSuggestion[];
+}
+
 // Chat History types
 export interface BackendMessage {
   role: 'user' | 'assistant' | 'system';

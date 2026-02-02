@@ -120,7 +120,7 @@ export function useTabConnection(): UseTabConnectionResult {
         case 'server_message':
           // Handle handshake acknowledgment
           if (message.message.type === 'handshake_ack') {
-            console.log('[TabConnection] Handshake acknowledged');
+            console.log('[TabConnection] Handshake acknowledged, session_id:', message.message.session_id);
             setSessionId(message.message.session_id);
             setSdkSessionId(message.message.sdk_session_id || null);
 

@@ -258,6 +258,7 @@ export function ChatInterface() {
 
             {/* Composer (Input) */}
             <ComposerWrapper
+              sessionId={tabSessionId}
               isClickModeActive={isClickModeActive}
               toggleClickMode={toggleClickMode}
               onNavigateHistory={handleHistoryNavigation}
@@ -387,6 +388,7 @@ function AssistantMessageComponent() {
  * Wrapper to access useComposerRuntime() hook which requires being inside ThreadPrimitive.Root
  */
 interface ComposerWrapperProps {
+  sessionId: string | null;
   isClickModeActive: boolean;
   toggleClickMode: () => void;
   onNavigateHistory: (direction: 'up' | 'down', composerRuntime: any) => void;
@@ -394,6 +396,7 @@ interface ComposerWrapperProps {
 }
 
 function ComposerWrapper({
+  sessionId,
   isClickModeActive,
   toggleClickMode,
   onNavigateHistory,
@@ -410,6 +413,7 @@ function ComposerWrapper({
 
   return (
     <CustomComposer
+      sessionId={sessionId}
       isClickModeActive={isClickModeActive}
       onToggleClickMode={toggleClickMode}
       onNavigateHistory={handleNavigation}
