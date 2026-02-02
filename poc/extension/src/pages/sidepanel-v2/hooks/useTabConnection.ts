@@ -12,6 +12,7 @@ import { useEffect, useState, useCallback } from 'react';
 import type { BackgroundToSidepanelMessage, TabConnection } from '../../../types';
 
 export interface UseTabConnectionResult {
+  tabId: number | null;
   currentTabId: number | null;
   sessionId: string | null;
   sdkSessionId: string | null;
@@ -167,6 +168,7 @@ export function useTabConnection(): UseTabConnectionResult {
   }, []);
 
   return {
+    tabId: currentTabId,
     currentTabId,
     sessionId,
     sdkSessionId,

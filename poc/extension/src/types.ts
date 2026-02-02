@@ -409,6 +409,19 @@ export interface TabInputHistory {
   draftMessage: string;      // Preserve current input when navigating
 }
 
+// Chat History types
+export interface BackendMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string | Array<{type: string, text: string}>;
+  uuid?: string;
+  timestamp?: number;
+}
+
+export interface ChatHistoryResponse {
+  messages: BackendMessage[];
+  session_id?: string;
+}
+
 // Type Guards and Validation Functions
 
 // Validate PermissionMode

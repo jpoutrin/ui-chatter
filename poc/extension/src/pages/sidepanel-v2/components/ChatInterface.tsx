@@ -8,8 +8,8 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   AssistantRuntimeProvider,
   ThreadPrimitive,
-  ComposerPrimitive,
   MessagePrimitive,
+  useComposerRuntime,
 } from '@assistant-ui/react';
 import { useWebSocketRuntime } from '../hooks/useWebSocketRuntime';
 import { useTabConnection } from '../hooks/useTabConnection';
@@ -17,20 +17,24 @@ import { useElementSelection } from '../hooks/useElementSelection';
 import { usePermissionMode } from '../hooks/usePermissionMode';
 import { usePermissionRequest } from '../hooks/usePermissionRequest';
 import { useToolActivity } from '../hooks/useToolActivity';
+import { useChatHistory } from '../hooks/useChatHistory';
+import { useInputHistory } from '../hooks/useInputHistory';
 import { MarkdownContent } from './MarkdownContent';
 import { SessionDropdown } from './SessionDropdown';
 import { ElementDisplay } from './ElementDisplay';
 import { PermissionModal } from './PermissionModal';
 import { PermissionModeSelector } from './PermissionModeSelector';
 import { ToolActivityPanel } from './ToolActivityPanel';
-import { MousePointer2 } from 'lucide-react';
+import { InputHistoryModal } from './InputHistoryModal';
+import { CustomComposer } from './CustomComposer';
 import '../styles/theme.css';
 
 export function ChatInterface() {
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>();
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
 
   // Initialize tab connection
-  const { sessionId: tabSessionId, isConnected } = useTabConnection();
+  const { tabId, sessionId: tabSessionId, isConnected } = useTabConnection();
 
   const { elementContext, isClickModeActive, toggleClickMode, clearElement } =
     useElementSelection();
@@ -67,6 +71,24 @@ export function ChatInterface() {
     onError,
   });
 
+  // Chat history loading
+  const { loadHistory, isLoading: isLoadingHistory, error: historyError } = useChatHistory(runtime);
+
+  // Input history with persistence
+  const { navigateHistory, addToHistory, entries: historyEntries } = useInputHistory(tabId);
+
+  // Handle history navigation - needs to be called from within composer context
+  const handleHistoryNavigation = useCallback((direction: 'up' | 'down', composerRuntime: any) => {
+    const currentState = composerRuntime.getState();
+    const newValue = navigateHistory(direction, currentState.text);
+    composerRuntime.setText(newValue);
+  }, [navigateHistory]);
+
+  // Handle message sent - add to input history
+  const handleMessageSent = useCallback((message: string) => {
+    addToHistory(message);
+  }, [addToHistory]);
+
   // Handle plan approval auto-switch
   const handleApprove = (answers?: Record<string, string>) => {
     approve(answers);
@@ -79,13 +101,32 @@ export function ChatInterface() {
     }
   };
 
-  // Keyboard shortcut for cycling permission modes (Shift+Tab)
+  // Load chat history when tab session changes
+  useEffect(() => {
+    if (tabSessionId && tabSessionId !== currentSessionId) {
+      console.log('[ChatInterface] Tab session changed, loading history:', tabSessionId);
+      loadHistory(tabSessionId);
+      setCurrentSessionId(tabSessionId);
+    }
+  }, [tabSessionId, currentSessionId, loadHistory]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Shift+Tab: cycle permission modes
       if (event.shiftKey && event.key === 'Tab') {
         event.preventDefault();
         event.stopPropagation();
         cycleMode();
+        return;
+      }
+
+      // Ctrl+R: open input history fuzzy search
+      if (event.ctrlKey && event.key === 'r') {
+        event.preventDefault();
+        event.stopPropagation();
+        setHistoryModalOpen(true);
+        return;
       }
     };
 
@@ -97,6 +138,9 @@ export function ChatInterface() {
   const handleSessionSelect = async (sessionId: string) => {
     console.log('[SessionManagement] Switching to session:', sessionId);
     setCurrentSessionId(sessionId);
+
+    // Load history for the new session
+    await loadHistory(sessionId);
 
     // Request session switch from background
     chrome.runtime.sendMessage(
@@ -157,9 +201,18 @@ export function ChatInterface() {
                 }`}
                 title={isConnected ? 'Connected' : 'Disconnected'}
               />
+              {isLoadingHistory && (
+                <span className="text-xs text-muted-foreground italic">Loading history...</span>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">
-              {isConnected ? 'Connected to backend' : 'Waiting for connection...'}
+              {historyError ? (
+                <span className="text-destructive">Error: {historyError}</span>
+              ) : isConnected ? (
+                'Connected to backend'
+              ) : (
+                'Waiting for connection...'
+              )}
             </p>
           </div>
 
@@ -204,28 +257,12 @@ export function ChatInterface() {
             </ThreadPrimitive.Viewport>
 
             {/* Composer (Input) */}
-            <div className="border-t border-border bg-card py-2 px-4">
-              <ComposerPrimitive.Root className="flex items-end gap-2">
-                <button
-                  onClick={toggleClickMode}
-                  className={`btn-ghost flex items-center justify-center rounded-lg p-2.5 transition-colors shrink-0 ${
-                    isClickModeActive ? 'bg-primary text-primary-foreground' : ''
-                  }`}
-                  title={isClickModeActive ? 'Click mode active - click element on page' : 'Pick element from page'}
-                >
-                  <MousePointer2 className="h-5 w-5" />
-                </button>
-                <ComposerPrimitive.Input
-                  autoFocus
-                  placeholder="Ask a question or describe what you'd like to do..."
-                  className="input-primary flex-1 rounded-lg px-4 py-2.5 text-sm resize-none"
-                  rows={1}
-                />
-                <ComposerPrimitive.Send className="btn-primary rounded-lg px-5 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                  Send
-                </ComposerPrimitive.Send>
-              </ComposerPrimitive.Root>
-            </div>
+            <ComposerWrapper
+              isClickModeActive={isClickModeActive}
+              toggleClickMode={toggleClickMode}
+              onNavigateHistory={handleHistoryNavigation}
+              onMessageSent={handleMessageSent}
+            />
 
             {/* Permission Mode Selector */}
             <div className="border-t border-border bg-secondary/50 px-4 py-2 flex items-center gap-2">
@@ -246,6 +283,13 @@ export function ChatInterface() {
         countdown={countdown}
         onApprove={handleApprove}
         onDeny={deny}
+      />
+
+      {/* Input History Modal - Rendered inside provider to access runtime */}
+      <InputHistoryModalWrapper
+        isOpen={historyModalOpen}
+        entries={historyEntries}
+        onClose={() => setHistoryModalOpen(false)}
       />
     </AssistantRuntimeProvider>
   );
@@ -334,5 +378,78 @@ function AssistantMessageComponent() {
         </div>
       </div>
     </MessagePrimitive.Root>
+  );
+}
+
+/**
+ * Composer Wrapper Component
+ *
+ * Wrapper to access useComposerRuntime() hook which requires being inside ThreadPrimitive.Root
+ */
+interface ComposerWrapperProps {
+  isClickModeActive: boolean;
+  toggleClickMode: () => void;
+  onNavigateHistory: (direction: 'up' | 'down', composerRuntime: any) => void;
+  onMessageSent: (message: string) => void;
+}
+
+function ComposerWrapper({
+  isClickModeActive,
+  toggleClickMode,
+  onNavigateHistory,
+  onMessageSent,
+}: ComposerWrapperProps) {
+  const composerRuntime = useComposerRuntime();
+
+  const handleNavigation = React.useCallback(
+    (direction: 'up' | 'down') => {
+      onNavigateHistory(direction, composerRuntime);
+    },
+    [composerRuntime, onNavigateHistory]
+  );
+
+  return (
+    <CustomComposer
+      isClickModeActive={isClickModeActive}
+      onToggleClickMode={toggleClickMode}
+      onNavigateHistory={handleNavigation}
+      onMessageSent={onMessageSent}
+    />
+  );
+}
+
+/**
+ * Input History Modal Wrapper
+ *
+ * Wrapper to access useComposerRuntime() for setting selected history text
+ */
+interface InputHistoryModalWrapperProps {
+  isOpen: boolean;
+  entries: any[];
+  onClose: () => void;
+}
+
+function InputHistoryModalWrapper({
+  isOpen,
+  entries,
+  onClose,
+}: InputHistoryModalWrapperProps) {
+  const composerRuntime = useComposerRuntime();
+
+  const handleSelect = React.useCallback(
+    (message: string) => {
+      composerRuntime.setText(message);
+      onClose();
+    },
+    [composerRuntime, onClose]
+  );
+
+  return (
+    <InputHistoryModal
+      isOpen={isOpen}
+      entries={entries}
+      onClose={onClose}
+      onSelect={handleSelect}
+    />
   );
 }
