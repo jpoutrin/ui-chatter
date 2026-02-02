@@ -97,6 +97,7 @@ export interface StreamControlMessage {
 
 export interface PermissionRequestMessage {
   type: 'permission_request';
+  request_id: string;
   tool_name: string;
   input_data: unknown;
   timeout_seconds?: number;
@@ -179,6 +180,7 @@ export interface CancelRequestMessage {
 
 export interface PermissionResponseMessage {
   type: 'permission_response';
+  request_id: string;
   approved: boolean;
 }
 
@@ -298,6 +300,20 @@ export interface GetSessionIdRuntimeMessage {
   type: 'get_session_id';
 }
 
+export interface GetSessionsRuntimeMessage {
+  type: 'get_sessions';
+}
+
+export interface SwitchSessionRuntimeMessage {
+  type: 'switch_session';
+  sessionId: string;
+}
+
+export interface DeleteSessionRuntimeMessage {
+  type: 'delete_session';
+  sessionId: string;
+}
+
 export interface OpenFileActionMessage {
   action: 'openFile';
   filePath: string;
@@ -326,6 +342,9 @@ export type RuntimeMessage =
   | GetConnectionStatusRuntimeMessage
   | GetTabConnectionRuntimeMessage
   | GetSessionIdRuntimeMessage
+  | GetSessionsRuntimeMessage
+  | SwitchSessionRuntimeMessage
+  | DeleteSessionRuntimeMessage
   | OpenFileActionMessage;
 
 // Background to Sidepanel message types

@@ -4,6 +4,7 @@
  */
 
 import { jest, beforeEach } from '@jest/globals';
+import '@testing-library/jest-dom';
 
 // Mock Chrome APIs
 global.chrome = {
@@ -29,6 +30,10 @@ global.chrome = {
       if (callback) callback(tabs);
       return Promise.resolve(tabs);
     }),
+    sendMessage: jest.fn((tabId, message, callback) => {
+      if (callback) callback({ success: true });
+      return Promise.resolve({ success: true });
+    }),
     onActivated: {
       addListener: jest.fn(),
       removeListener: jest.fn()
@@ -37,6 +42,14 @@ global.chrome = {
       addListener: jest.fn(),
       removeListener: jest.fn()
     }
+  },
+  scripting: {
+    insertCSS: jest.fn((injection) => {
+      return Promise.resolve();
+    }),
+    executeScript: jest.fn((injection) => {
+      return Promise.resolve([{ result: null }]);
+    })
   },
   storage: {
     local: {

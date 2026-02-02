@@ -6,6 +6,9 @@ import { resolve } from 'path';
 export default defineConfig({
   plugins: [react()],
 
+  // Use relative paths for Chrome extension compatibility
+  base: './',
+
   build: {
     // Output to dist directory
     outDir: 'dist',
@@ -22,10 +25,10 @@ export default defineConfig({
         'sidepanel-v2': resolve(__dirname, 'src/pages/sidepanel-v2/index.html'),
       },
       output: {
-        // Organize output files
-        entryFileNames: 'pages/[name]/[name].js',
-        chunkFileNames: 'pages/[name]/chunks/[name]-[hash].js',
-        assetFileNames: 'pages/[name]/assets/[name]-[hash][extname]',
+        // Put everything in the same directory for simpler paths
+        entryFileNames: 'pages/sidepanel-v2/[name].js',
+        chunkFileNames: 'pages/sidepanel-v2/[name]-[hash].js',
+        assetFileNames: 'pages/sidepanel-v2/[name]-[hash][extname]',
       },
     },
 

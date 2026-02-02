@@ -387,24 +387,37 @@ function handleRegisterTabSession(message: RegisterTabSessionRuntimeMessage, sen
   return true;
 }
 
-function handleElementSelected(message: ElementSelectedRuntimeMessage, _sendResponse: (response?: unknown) => void): boolean {
+function handleElementSelected(message: ElementSelectedRuntimeMessage, sendResponse: (response?: unknown) => void): boolean {
   const { context } = message;
-  try {
-    chrome.runtime.sendMessage({
-      type: 'element_captured',
-      context: context
-    }, () => {
-      if (chrome.runtime.lastError) {
-        // Side panel not open, that's ok
-      }
-    });
-  } catch (err) {
-    // Ignore errors
-  }
-  return false;
+  console.log('[BACKGROUND] Element selected, context:', context);
+
+  // Store in chrome.storage for sidepanel to read
+  chrome.storage.local.set({ selectedElement: context }, () => {
+    console.log('[BACKGROUND] Element context stored in chrome.storage');
+
+    // Also try sending message for immediate update
+    try {
+      chrome.runtime.sendMessage({
+        type: 'element_captured',
+        context: context
+      }, () => {
+        if (chrome.runtime.lastError) {
+          console.log('[BACKGROUND] sendMessage failed (expected if sidepanel not focused)');
+        } else {
+          console.log('[BACKGROUND] element_captured message sent');
+        }
+      });
+    } catch (err) {
+      console.log('[BACKGROUND] sendMessage error:', err);
+    }
+
+    sendResponse({ success: true });
+  });
+
+  return true; // Async response
 }
 
-function handleSendChat(message: SendChatRuntimeMessage, _sendResponse: (response?: unknown) => void): boolean {
+function handleSendChat(message: SendChatRuntimeMessage, sendResponse: (response?: unknown) => void): boolean {
   const tabId = currentActiveTab;
   const connection = tabId !== null ? tabConnections[tabId] : null;
   if (connection?.ws?.readyState === WebSocket.OPEN) {
@@ -416,8 +429,10 @@ function handleSendChat(message: SendChatRuntimeMessage, _sendResponse: (respons
     };
     console.log(`[TAB ${tabId}] [WS OUT] chat`, chatMsg);
     connection.ws.send(JSON.stringify(chatMsg));
+    sendResponse({ success: true });
   } else {
     console.error(`[TAB ${tabId}] WebSocket not connected`);
+    sendResponse({ success: false, error: 'WebSocket not connected' });
   }
   return false;
 }
@@ -556,6 +571,35 @@ function handleToggleClickMode(_message: { type: 'toggle_click_mode' }, _sendRes
   return false;
 }
 
+/**
+ * Session Management Handlers
+ * TODO: Implement proper session storage and management
+ * For now, returning empty/stub responses to prevent errors
+ */
+function handleGetSessions(sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] get_sessions request');
+  // TODO: Fetch sessions from storage or API
+  // For now, return empty array to prevent UI errors
+  sendResponse({ sessions: [] });
+  return true;
+}
+
+function handleSwitchSession(message: { sessionId: string }, sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] switch_session request:', message.sessionId);
+  // TODO: Implement session switching logic
+  // For now, just acknowledge
+  sendResponse({ success: true });
+  return true;
+}
+
+function handleDeleteSession(message: { sessionId: string }, sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] delete_session request:', message.sessionId);
+  // TODO: Implement session deletion logic
+  // For now, just acknowledge
+  sendResponse({ success: true });
+  return true;
+}
+
 // Handle messages from content script and side panel
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void) => {
   // Handle OpenFileActionMessage separately (uses 'action' instead of 'type')
@@ -605,6 +649,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender: chrome.r
       return handleUserAnswers(message, sendResponse);
     case 'toggle_click_mode':
       return handleToggleClickMode(message, sendResponse);
+    case 'get_sessions':
+      return handleGetSessions(sendResponse);
+    case 'switch_session':
+      return handleSwitchSession(message as any, sendResponse);
+    case 'delete_session':
+      return handleDeleteSession(message as any, sendResponse);
     default:
       console.warn('Unknown message type:', message);
       return false;
