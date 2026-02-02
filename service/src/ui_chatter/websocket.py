@@ -8,6 +8,7 @@ from .types import WebSocketMessage
 
 if TYPE_CHECKING:
     from .stream_controller import StreamController
+    from .session_manager import SessionManager
 import logging
 import json
 
@@ -35,7 +36,8 @@ class ConnectionManager:
         ping_interval: int = 20,
         ping_timeout: int = 10,
         session_store: Optional[SessionStore] = None,
-        stream_controller: Optional['StreamController'] = None
+        stream_controller: Optional['StreamController'] = None,
+        session_manager: Optional['SessionManager'] = None
     ):
         self.max_connections = max_connections
         self.ping_interval = ping_interval  # seconds between pings
@@ -48,6 +50,7 @@ class ConnectionManager:
         self.pong_events: Dict[str, asyncio.Event] = {}  # Signal pong receipt
         self.session_store = session_store
         self.stream_controller = stream_controller
+        self.session_manager = session_manager
 
     async def connect(self, session_id: str, websocket: WebSocket) -> None:
         """
@@ -306,6 +309,27 @@ class ConnectionManager:
                         else:
                             logger.warning(f"[WS RECEIVER] Cancel request missing stream_id or controller unavailable")
                         continue  # Don't queue cancel requests
+
+                    # Handle permission responses immediately (critical for SDK callback timing)
+                    if data.get("type") == "permission_response":
+                        request_id = data.get("request_id")
+                        if request_id and self.session_manager:
+                            session = await self.session_manager.get_session(session_id)
+                            if session and session.backend and hasattr(session.backend, "resolve_permission"):
+                                # Build permission response dict
+                                response = {
+                                    "approved": data.get("approved", False),
+                                    "reason": data.get("reason"),
+                                    "modified_input": data.get("modified_input")
+                                }
+                                # Resolve immediately - don't queue (resolve_permission is sync)
+                                session.backend.resolve_permission(request_id, response)
+                                logger.debug(
+                                    f"RECEIVER [{session_id[:8]}...]: "
+                                    f"Immediately resolved permission {request_id[:8]}... "
+                                    f"(approved={response['approved']})"
+                                )
+                        continue  # Don't queue this message
 
                     # Queue all other messages for processing
                     queue = self.message_queues.get(session_id)

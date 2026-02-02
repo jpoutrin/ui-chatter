@@ -5,15 +5,17 @@
  */
 
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, Clock, X } from 'lucide-react';
 import type { ToolActivity, ToolStatus } from '../hooks/useToolActivity';
 
 export interface ToolActivityPanelProps {
   tools: Map<string, ToolActivity>;
   onClearCompleted?: () => void;
+  onClearFailed?: () => void;
+  onDismissTool?: (toolId: string) => void;
 }
 
-export function ToolActivityPanel({ tools, onClearCompleted }: ToolActivityPanelProps) {
+export function ToolActivityPanel({ tools, onClearCompleted, onClearFailed, onDismissTool }: ToolActivityPanelProps) {
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
 
   if (tools.size === 0) {
@@ -69,24 +71,35 @@ export function ToolActivityPanel({ tools, onClearCompleted }: ToolActivityPanel
             </span>
           )}
         </div>
-        {completed > 0 && onClearCompleted && (
-          <button
-            onClick={onClearCompleted}
-            className="btn-ghost text-xs px-2 py-1 rounded transition-colors"
-          >
-            Clear Completed
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {completed > 0 && onClearCompleted && (
+            <button
+              onClick={onClearCompleted}
+              className="btn-ghost text-xs px-2 py-1 rounded transition-colors"
+            >
+              Clear Completed
+            </button>
+          )}
+          {failed > 0 && onClearFailed && (
+            <button
+              onClick={onClearFailed}
+              className="btn-ghost text-xs px-2 py-1 rounded transition-colors text-destructive"
+            >
+              Clear Failed
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tool List */}
-      <div className="space-y-2">
+      <div className="space-y-2 max-h-[300px] overflow-y-auto">
         {toolsArray.map((tool) => (
           <ToolItem
             key={tool.id}
             tool={tool}
             isExpanded={expandedTools.has(tool.id)}
             onToggleExpanded={() => toggleExpanded(tool.id)}
+            onDismiss={onDismissTool}
           />
         ))}
       </div>
@@ -98,46 +111,64 @@ interface ToolItemProps {
   tool: ToolActivity;
   isExpanded: boolean;
   onToggleExpanded: () => void;
+  onDismiss?: (toolId: string) => void;
 }
 
-function ToolItem({ tool, isExpanded, onToggleExpanded }: ToolItemProps) {
+function ToolItem({ tool, isExpanded, onToggleExpanded, onDismiss }: ToolItemProps) {
   const statusIcon = getStatusIcon(tool.status);
   const statusColor = getStatusColor(tool.status);
+
+  const canDismiss = tool.status === 'completed' || tool.status === 'failed';
 
   return (
     <div className="border border-border rounded-lg bg-card overflow-hidden">
       {/* Header */}
-      <button
-        onClick={onToggleExpanded}
-        className="w-full flex items-center gap-2 px-3 py-2 hover:bg-accent transition-colors"
-      >
-        {isExpanded ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-        ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-        )}
+      <div className="flex items-center">
+        <button
+          onClick={onToggleExpanded}
+          className="flex-1 flex items-center gap-2 px-3 py-2 hover:bg-accent transition-colors"
+        >
+          {isExpanded ? (
+            <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+          )}
 
-        <div className={`flex-shrink-0 ${statusColor}`}>
-          {statusIcon}
-        </div>
-
-        <div className="flex-1 text-left min-w-0">
-          <div className="text-sm font-medium text-card-foreground truncate">
-            {tool.name}
+          <div className={`flex-shrink-0 ${statusColor}`}>
+            {statusIcon}
           </div>
-          {tool.inputSummary && (
-            <div className="text-xs text-muted-foreground truncate">
-              {tool.inputSummary}
+
+          <div className="flex-1 text-left min-w-0">
+            <div className="text-sm font-medium text-card-foreground truncate">
+              {tool.name}
+            </div>
+            {tool.inputSummary && (
+              <div className="text-xs text-muted-foreground truncate">
+                {tool.inputSummary}
+              </div>
+            )}
+          </div>
+
+          {tool.durationMs !== undefined && tool.status === 'completed' && (
+            <div className="text-xs text-muted-foreground flex-shrink-0">
+              {formatDuration(tool.durationMs)}
             </div>
           )}
-        </div>
+        </button>
 
-        {tool.durationMs !== undefined && tool.status === 'completed' && (
-          <div className="text-xs text-muted-foreground flex-shrink-0">
-            {formatDuration(tool.durationMs)}
-          </div>
+        {canDismiss && onDismiss && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss(tool.id);
+            }}
+            className="px-2 py-2 hover:bg-accent transition-colors text-muted-foreground hover:text-card-foreground"
+            title="Dismiss"
+          >
+            <X className="h-4 w-4" />
+          </button>
         )}
-      </button>
+      </div>
 
       {/* Details (Expanded) */}
       {isExpanded && (

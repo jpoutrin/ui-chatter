@@ -28,6 +28,8 @@ export interface ToolActivity {
 export interface UseToolActivityResult {
   tools: Map<string, ToolActivity>;
   clearCompleted: () => void;
+  clearFailed: () => void;
+  dismissTool: (toolId: string) => void;
   clearAll: () => void;
 }
 
@@ -83,6 +85,26 @@ export function useToolActivity(): UseToolActivityResult {
     });
   }, []);
 
+  const clearFailed = useCallback(() => {
+    setTools((prev) => {
+      const newTools = new Map(prev);
+      for (const [id, tool] of newTools.entries()) {
+        if (tool.status === 'failed') {
+          newTools.delete(id);
+        }
+      }
+      return newTools;
+    });
+  }, []);
+
+  const dismissTool = useCallback((toolId: string) => {
+    setTools((prev) => {
+      const newTools = new Map(prev);
+      newTools.delete(toolId);
+      return newTools;
+    });
+  }, []);
+
   const clearAll = useCallback(() => {
     setTools(new Map());
   }, []);
@@ -90,6 +112,8 @@ export function useToolActivity(): UseToolActivityResult {
   return {
     tools,
     clearCompleted,
+    clearFailed,
+    dismissTool,
     clearAll,
   };
 }

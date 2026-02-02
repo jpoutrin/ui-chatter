@@ -203,6 +203,7 @@ export interface CancelRequestRuntimeMessage {
 
 export interface PermissionResponseRuntimeMessage {
   type: 'permission_response';
+  request_id: string;
   approved: boolean;
 }
 

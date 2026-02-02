@@ -17,19 +17,38 @@ import type {
 
 export type PermissionRequestType = 'tool' | 'plan' | 'question';
 
-export interface PermissionRequest {
-  type: PermissionRequestType;
-  requestId?: string;  // Optional for questions, required for tool/plan
-  toolName?: string;
+// Discriminated union for type safety
+export type PermissionRequest =
+  | ToolPermissionRequest
+  | PlanPermissionRequest
+  | QuestionRequest;
+
+interface ToolPermissionRequest {
+  type: 'tool';
+  requestId: string;  // Required for tools
+  toolName: string;
   inputData?: unknown;
-  plan?: string;
-  questions?: Array<{
+  timeoutSeconds: number;
+}
+
+interface PlanPermissionRequest {
+  type: 'plan';
+  requestId: string;  // Required for plans
+  toolName: 'ExitPlanMode';
+  plan: string;
+  timeoutSeconds: number;
+}
+
+interface QuestionRequest {
+  type: 'question';
+  questions: Array<{
     question: string;
     header: string;
     options: Array<{ label: string; description: string }>;
     multiSelect: boolean;
   }>;
   timeoutSeconds: number;
+  // No requestId - enforced by type system
 }
 
 export interface UsePermissionRequestResult {
@@ -78,6 +97,12 @@ export function usePermissionRequest(): UsePermissionRequestResult {
     (message: PermissionRequestMessage) => {
       console.log('[PermissionRequest] Received:', message);
 
+      // Validate required fields
+      if (!message.request_id || message.request_id.trim() === '') {
+        console.error('[PermissionRequest] Invalid request: missing or empty request_id');
+        return;
+      }
+
       const inputData = message.input_data as any;
       const requestType = inputData?.request_type;
       const timeoutSeconds = message.timeout_seconds || 60;
@@ -93,6 +118,11 @@ export function usePermissionRequest(): UsePermissionRequestResult {
         });
       } else {
         // Regular tool permission request
+        if (!message.tool_name || message.tool_name.trim() === '') {
+          console.error('[PermissionRequest] Invalid request: missing or empty tool_name');
+          return;
+        }
+
         setCurrentRequest({
           type: 'tool',
           requestId: message.request_id,
@@ -102,8 +132,12 @@ export function usePermissionRequest(): UsePermissionRequestResult {
         });
       }
 
-      startCountdown(timeoutSeconds, message.request_id);
+      // Pass timeout handler that sends permission denial
+      startCountdown(timeoutSeconds, () => {
+        sendPermissionResponse(message.request_id, false);
+      });
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
@@ -118,10 +152,14 @@ export function usePermissionRequest(): UsePermissionRequestResult {
       timeoutSeconds,
     });
 
-    startCountdown(timeoutSeconds);
+    // Pass timeout handler that sends empty answers
+    startCountdown(timeoutSeconds, () => {
+      sendQuestionResponse({});
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startCountdown = useCallback((seconds: number, requestId: string) => {
+  const startCountdown = useCallback((seconds: number, onTimeout: () => void) => {
     setCountdown(seconds);
 
     // Clear any existing timer
@@ -137,7 +175,7 @@ export function usePermissionRequest(): UsePermissionRequestResult {
           if (timerRef.current) {
             clearInterval(timerRef.current);
           }
-          sendResponse(requestId, false, null);
+          onTimeout();  // Execute type-specific timeout handler
           setCurrentRequest(null);
           return 0;
         }
@@ -154,9 +192,17 @@ export function usePermissionRequest(): UsePermissionRequestResult {
         clearInterval(timerRef.current);
       }
 
-      if (currentRequest) {
-        sendResponse(currentRequest.requestId, true, answers || null);
+      if (!currentRequest) return;
+
+      // Type-safe response handling
+      if (currentRequest.type === 'question') {
+        // Questions send answers
+        sendQuestionResponse(answers || {});
+      } else {
+        // Tools and plans send permission approval
+        sendPermissionResponse(currentRequest.requestId, true);
       }
+
       setCurrentRequest(null);
       setCountdown(0);
     },
@@ -170,9 +216,17 @@ export function usePermissionRequest(): UsePermissionRequestResult {
       clearInterval(timerRef.current);
     }
 
-    if (currentRequest) {
-      sendResponse(currentRequest.requestId, false, null);
+    if (!currentRequest) return;
+
+    // Type-safe response handling
+    if (currentRequest.type === 'question') {
+      // Deny questions = send empty answers
+      sendQuestionResponse({});
+    } else {
+      // Deny permissions = send permission denial
+      sendPermissionResponse(currentRequest.requestId, false);
     }
+
     setCurrentRequest(null);
     setCountdown(0);
   }, [currentRequest]);
@@ -185,23 +239,18 @@ export function usePermissionRequest(): UsePermissionRequestResult {
   };
 }
 
-function sendResponse(requestId: string | undefined, approved: boolean, answers: Record<string, string> | null) {
-  if (answers) {
-    // User question response
-    chrome.runtime.sendMessage({
-      type: 'user_answers',
-      answers,
-    });
-  } else {
-    // Tool permission response
-    if (!requestId) {
-      console.error('[PermissionRequest] Missing request_id for permission response');
-      return;
-    }
-    chrome.runtime.sendMessage({
-      type: 'permission_response',
-      request_id: requestId,
-      approved,
-    });
-  }
+// Specialized response functions for type safety
+function sendPermissionResponse(requestId: string, approved: boolean): void {
+  chrome.runtime.sendMessage({
+    type: 'permission_response',
+    request_id: requestId,
+    approved,
+  });
+}
+
+function sendQuestionResponse(answers: Record<string, string>): void {
+  chrome.runtime.sendMessage({
+    type: 'user_answers',
+    answers,
+  });
 }

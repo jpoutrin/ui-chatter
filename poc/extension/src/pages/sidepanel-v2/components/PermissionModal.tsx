@@ -109,7 +109,7 @@ export function PermissionModal({
                         ? 'Input Required'
                         : 'Permission Required'}
                   </h2>
-                  {request.type === 'tool' && (
+                  {request.type === 'tool' && request.toolName && (
                     <p className="mt-1 text-sm text-muted-foreground">
                       Tool: <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{request.toolName}</code>
                     </p>

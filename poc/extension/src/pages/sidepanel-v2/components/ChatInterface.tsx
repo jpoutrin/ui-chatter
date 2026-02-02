@@ -37,7 +37,7 @@ export function ChatInterface() {
 
   const { mode, setMode, handlePlanApproval } = usePermissionMode();
   const { currentRequest, countdown, approve, deny } = usePermissionRequest();
-  const { tools, clearCompleted } = useToolActivity();
+  const { tools, clearCompleted, clearFailed, dismissTool } = useToolActivity();
 
   // Memoize elementContext to prevent runtime recreation
   // Only recreate when the actual content changes, not the object reference
@@ -70,8 +70,11 @@ export function ChatInterface() {
   // Handle plan approval auto-switch
   const handleApprove = (answers?: Record<string, string>) => {
     approve(answers);
-    // Trigger plan approval mode switch for both plan type and ExitPlanMode tool
-    if (currentRequest?.type === 'plan' || currentRequest?.toolName === 'ExitPlanMode') {
+    // Trigger plan approval mode switch for plan type or ExitPlanMode tool
+    if (
+      currentRequest?.type === 'plan' ||
+      (currentRequest?.type === 'tool' && currentRequest.toolName === 'ExitPlanMode')
+    ) {
       handlePlanApproval();
     }
   };
@@ -171,7 +174,12 @@ export function ChatInterface() {
         <ElementDisplay element={elementContext} onClear={clearElement} />
 
         {/* Tool Activity Panel */}
-        <ToolActivityPanel tools={tools} onClearCompleted={clearCompleted} />
+        <ToolActivityPanel
+          tools={tools}
+          onClearCompleted={clearCompleted}
+          onClearFailed={clearFailed}
+          onDismissTool={dismissTool}
+        />
 
         {/* Chat Thread */}
         <div className="flex-1 overflow-hidden">

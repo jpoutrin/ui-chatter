@@ -544,6 +544,7 @@ function handlePermissionResponse(message: PermissionResponseRuntimeMessage, _se
   if (connection?.ws?.readyState === WebSocket.OPEN) {
     const permissionMsg = {
       type: 'permission_response',
+      request_id: message.request_id,
       approved: message.approved
     };
     console.log(`[TAB ${tabId}] [WS OUT] permission_response`, permissionMsg);
