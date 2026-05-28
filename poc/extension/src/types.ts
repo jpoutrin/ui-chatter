@@ -97,6 +97,7 @@ export interface StreamControlMessage {
 
 export interface PermissionRequestMessage {
   type: 'permission_request';
+  request_id: string;
   tool_name: string;
   input_data: unknown;
   timeout_seconds?: number;
@@ -179,6 +180,7 @@ export interface CancelRequestMessage {
 
 export interface PermissionResponseMessage {
   type: 'permission_response';
+  request_id: string;
   approved: boolean;
 }
 
@@ -201,6 +203,7 @@ export interface CancelRequestRuntimeMessage {
 
 export interface PermissionResponseRuntimeMessage {
   type: 'permission_response';
+  request_id: string;
   approved: boolean;
 }
 
@@ -298,6 +301,20 @@ export interface GetSessionIdRuntimeMessage {
   type: 'get_session_id';
 }
 
+export interface GetSessionsRuntimeMessage {
+  type: 'get_sessions';
+}
+
+export interface SwitchSessionRuntimeMessage {
+  type: 'switch_session';
+  sessionId: string;
+}
+
+export interface DeleteSessionRuntimeMessage {
+  type: 'delete_session';
+  sessionId: string;
+}
+
 export interface OpenFileActionMessage {
   action: 'openFile';
   filePath: string;
@@ -326,6 +343,9 @@ export type RuntimeMessage =
   | GetConnectionStatusRuntimeMessage
   | GetTabConnectionRuntimeMessage
   | GetSessionIdRuntimeMessage
+  | GetSessionsRuntimeMessage
+  | SwitchSessionRuntimeMessage
+  | DeleteSessionRuntimeMessage
   | OpenFileActionMessage;
 
 // Background to Sidepanel message types
@@ -387,6 +407,29 @@ export interface TabInputHistory {
   maxSize: number;
   currentPosition: number;  // -1 = not navigating, 0+ = history position
   draftMessage: string;      // Preserve current input when navigating
+}
+
+// Command Completion types
+export interface CommandSuggestion {
+  command: string;
+  description?: string;
+}
+
+export interface CommandCompletionResponse {
+  commands: CommandSuggestion[];
+}
+
+// Chat History types
+export interface BackendMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string | Array<{type: string, text: string}>;
+  uuid?: string;
+  timestamp?: number;
+}
+
+export interface ChatHistoryResponse {
+  messages: BackendMessage[];
+  session_id?: string;
 }
 
 // Type Guards and Validation Functions

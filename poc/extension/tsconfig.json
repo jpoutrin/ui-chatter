@@ -3,18 +3,33 @@
     // Target modern browsers (Chrome extension)
     "target": "ES2022",
     "module": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
 
     // Output configuration
     "outDir": "./dist",
     "rootDir": "./src",
     "sourceMap": true,
 
+    // React support
+    "jsx": "react-jsx",
+
     // Module resolution
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "noEmit": true,
+
+    // Path aliases
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@components/*": ["src/pages/sidepanel-v2/components/*"],
+      "@hooks/*": ["src/pages/sidepanel-v2/hooks/*"],
+      "@runtime/*": ["src/pages/sidepanel-v2/runtime/*"]
+    },
 
     // Type checking - Gradual migration mode
     "strict": false,
@@ -38,10 +53,11 @@
     "forceConsistentCasingInFileNames": true,
 
     // Chrome extension types
-    "types": ["chrome"]
+    "types": ["chrome", "vite/client"]
   },
   "include": [
-    "src/**/*"
+    "src/**/*",
+    "src/**/*.tsx"
   ],
   "exclude": [
     "node_modules",

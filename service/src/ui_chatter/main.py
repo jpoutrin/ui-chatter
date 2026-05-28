@@ -65,13 +65,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Initialize stream controller for cancellation support (BEFORE connection_manager)
     stream_controller = StreamController()
 
-    connection_manager = ConnectionManager(
-        max_connections=settings.MAX_CONNECTIONS,
-        ping_interval=settings.WS_PING_INTERVAL,
-        ping_timeout=settings.WS_PING_TIMEOUT,
-        stream_controller=stream_controller
-    )
-
     # Initialize session storage
     session_store = SessionStore(project_path=project_path)
     await session_store.initialize()
@@ -85,6 +78,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         permission_mode=permission_mode,
         session_store=session_store,
         session_repository=session_repository,
+    )
+
+    # Initialize connection manager with session_manager for permission handling
+    connection_manager = ConnectionManager(
+        max_connections=settings.MAX_CONNECTIONS,
+        ping_interval=settings.WS_PING_INTERVAL,
+        ping_timeout=settings.WS_PING_TIMEOUT,
+        stream_controller=stream_controller,
+        session_manager=session_manager
     )
     screenshot_store = ScreenshotStore(project_path=project_path)
 

@@ -387,24 +387,37 @@ function handleRegisterTabSession(message: RegisterTabSessionRuntimeMessage, sen
   return true;
 }
 
-function handleElementSelected(message: ElementSelectedRuntimeMessage, _sendResponse: (response?: unknown) => void): boolean {
+function handleElementSelected(message: ElementSelectedRuntimeMessage, sendResponse: (response?: unknown) => void): boolean {
   const { context } = message;
-  try {
-    chrome.runtime.sendMessage({
-      type: 'element_captured',
-      context: context
-    }, () => {
-      if (chrome.runtime.lastError) {
-        // Side panel not open, that's ok
-      }
-    });
-  } catch (err) {
-    // Ignore errors
-  }
-  return false;
+  console.log('[BACKGROUND] Element selected, context:', context);
+
+  // Store in chrome.storage for sidepanel to read
+  chrome.storage.local.set({ selectedElement: context }, () => {
+    console.log('[BACKGROUND] Element context stored in chrome.storage');
+
+    // Also try sending message for immediate update
+    try {
+      chrome.runtime.sendMessage({
+        type: 'element_captured',
+        context: context
+      }, () => {
+        if (chrome.runtime.lastError) {
+          console.log('[BACKGROUND] sendMessage failed (expected if sidepanel not focused)');
+        } else {
+          console.log('[BACKGROUND] element_captured message sent');
+        }
+      });
+    } catch (err) {
+      console.log('[BACKGROUND] sendMessage error:', err);
+    }
+
+    sendResponse({ success: true });
+  });
+
+  return true; // Async response
 }
 
-function handleSendChat(message: SendChatRuntimeMessage, _sendResponse: (response?: unknown) => void): boolean {
+function handleSendChat(message: SendChatRuntimeMessage, sendResponse: (response?: unknown) => void): boolean {
   const tabId = currentActiveTab;
   const connection = tabId !== null ? tabConnections[tabId] : null;
   if (connection?.ws?.readyState === WebSocket.OPEN) {
@@ -416,8 +429,10 @@ function handleSendChat(message: SendChatRuntimeMessage, _sendResponse: (respons
     };
     console.log(`[TAB ${tabId}] [WS OUT] chat`, chatMsg);
     connection.ws.send(JSON.stringify(chatMsg));
+    sendResponse({ success: true });
   } else {
     console.error(`[TAB ${tabId}] WebSocket not connected`);
+    sendResponse({ success: false, error: 'WebSocket not connected' });
   }
   return false;
 }
@@ -529,6 +544,7 @@ function handlePermissionResponse(message: PermissionResponseRuntimeMessage, _se
   if (connection?.ws?.readyState === WebSocket.OPEN) {
     const permissionMsg = {
       type: 'permission_response',
+      request_id: message.request_id,
       approved: message.approved
     };
     console.log(`[TAB ${tabId}] [WS OUT] permission_response`, permissionMsg);
@@ -554,6 +570,35 @@ function handleUserAnswers(message: UserAnswersRuntimeMessage, _sendResponse: (r
 function handleToggleClickMode(_message: { type: 'toggle_click_mode' }, _sendResponse: (response?: unknown) => void): boolean {
   // Forward to content script (handled by content.ts)
   return false;
+}
+
+/**
+ * Session Management Handlers
+ * TODO: Implement proper session storage and management
+ * For now, returning empty/stub responses to prevent errors
+ */
+function handleGetSessions(sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] get_sessions request');
+  // TODO: Fetch sessions from storage or API
+  // For now, return empty array to prevent UI errors
+  sendResponse({ sessions: [] });
+  return true;
+}
+
+function handleSwitchSession(message: { sessionId: string }, sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] switch_session request:', message.sessionId);
+  // TODO: Implement session switching logic
+  // For now, just acknowledge
+  sendResponse({ success: true });
+  return true;
+}
+
+function handleDeleteSession(message: { sessionId: string }, sendResponse: (response?: unknown) => void): boolean {
+  console.log('[SESSION MGMT] delete_session request:', message.sessionId);
+  // TODO: Implement session deletion logic
+  // For now, just acknowledge
+  sendResponse({ success: true });
+  return true;
 }
 
 // Handle messages from content script and side panel
@@ -605,6 +650,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender: chrome.r
       return handleUserAnswers(message, sendResponse);
     case 'toggle_click_mode':
       return handleToggleClickMode(message, sendResponse);
+    case 'get_sessions':
+      return handleGetSessions(sendResponse);
+    case 'switch_session':
+      return handleSwitchSession(message as any, sendResponse);
+    case 'delete_session':
+      return handleDeleteSession(message as any, sendResponse);
     default:
       console.warn('Unknown message type:', message);
       return false;
@@ -613,19 +664,59 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender: chrome.r
 
 // Remove duplicate openFile handler below (already handled at top of function)
 
+// Feature flag: Check for React UI preference and set sidepanel path
+async function setupSidepanelPath(): Promise<void> {
+  const result = await chrome.storage.local.get(['use_react_ui']);
+  const useReactUI = result.use_react_ui === true;
+
+  const path = useReactUI
+    ? 'dist/src/pages/sidepanel-v2/index.html'
+    : 'sidepanel.html';
+
+  console.log('[SIDEPANEL] Using:', useReactUI ? 'React version' : 'Vanilla version', '(path:', path, ')');
+
+  await chrome.sidePanel.setOptions({
+    path: path,
+    enabled: true
+  });
+}
+
+// Initialize sidepanel path on startup
+(async () => {
+  try {
+    await setupSidepanelPath();
+    console.log('[SIDEPANEL] Initialization complete');
+  } catch (error) {
+    console.error('[SIDEPANEL] Failed to initialize:', error);
+  }
+})();
+
+// Listen for feature flag changes
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes.use_react_ui) {
+    console.log('[SIDEPANEL] Feature flag changed, updating path...');
+    setupSidepanelPath().catch(error => {
+      console.error('[SIDEPANEL] Failed to update path:', error);
+    });
+  }
+});
+
 // Extension icon click - open side panel
 // Note: Chrome sidePanel API doesn't support programmatic closing.
 // Users must close the panel using the X button.
-chrome.action.onClicked.addListener(async (tab: chrome.tabs.Tab) => {
+// IMPORTANT: Do NOT await anything before sidePanel.open() or it will break the user gesture context!
+chrome.action.onClicked.addListener((tab: chrome.tabs.Tab) => {
   const windowId = tab.windowId;
 
   if (windowId !== undefined) {
-    try {
-      await chrome.sidePanel.open({ windowId });
-      console.log('[SIDEPANEL] Opened for window:', windowId);
-    } catch (error) {
-      console.error('[SIDEPANEL] Failed to open:', error);
-    }
+    // Path is already set by setupSidepanelPath() at startup and on storage changes
+    chrome.sidePanel.open({ windowId })
+      .then(() => {
+        console.log('[SIDEPANEL] Opened for window:', windowId);
+      })
+      .catch((error) => {
+        console.error('[SIDEPANEL] Failed to open:', error);
+      });
   }
 });
 
